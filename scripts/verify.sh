@@ -16,11 +16,13 @@ MODEL="$HL_EXT._engine.model"
 
 # A fresh scenario: fixtures reset, a long refresh interval, notifications off (unless
 # NOTIFICATIONS=true) with none remembered, no time limit override, a new extension instance, and
-# its first refresh answered.
+# its first refresh answered. The fake's watcher works, unless WATCH=down makes it fail, which
+# leaves the refresh interval in force for the scenarios that time it.
 begin() {
     echo
     echo "== $1"
     fake_reset
+    [[ ${WATCH:-up} == down ]] && fake_set watch.fail 1
     set_interval "${2:-60}"
     gsettings set "$HL_SCHEMA" notifications "${NOTIFICATIONS:-false}"
     gsettings reset "$HL_SCHEMA" notified-key-expiries
@@ -58,8 +60,17 @@ shoot() {
     menu_close
 }
 
+# The fake's commands running, its watcher left out: it runs as long as the extension does.
 pids_of_fake() {
-    pgrep -f "$WORK/bin/tailscale" | wc -l
+    pgrep -af "$WORK/bin/tailscale" | grep -cv " debug watch-ipn"
+}
+
+watch_pids() {
+    pgrep -f "$WORK/bin/tailscale debug watch-ipn" | wc -l
+}
+
+watching() {
+    shell_eval "$HL_EXT._watcher.watching"
 }
 
 pending_label() {
@@ -172,7 +183,7 @@ wait_model "m.state.id === 'disconnected' && m.pending === null"
 check "clicking the row ran down" test "$(fake_calls | awk '$1=="up"||$1=="down"' | tr '\n' ',')" = "up up,down down,"
 check "the menu stays open after the second toggle" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = true
 check "no refresh ran a command" \
-    test "$(fake_calls | awk '$1!="status"&&$1!="get"&&$1!="serve-status"&&$1!="switch-list"' | wc -l)" = 2
+    test "$(fake_calls | awk '$1!="status"&&$1!="get"&&$1!="serve-status"&&$1!="switch-list"&&$1!="watch"' | wc -l)" = 2
 check "tailscale login was never called" test "$(fake_calls | awk '$1=="unknown"' | wc -l)" = 0
 
 refresh_now
@@ -190,7 +201,7 @@ check "copying closes the menu" test "$(shell_eval "$HL_EXT._indicator.menu.isOp
 check "copying shows the OSD" test "$(shell_eval "Main.osdWindowManager._osdWindows.some(w => w.visible)")" = true
 screenshot "$SHOTS/osd-copied.png"
 check "copying runs no command" \
-    test "$(fake_calls | awk '$1!="status"&&$1!="get"&&$1!="serve-status"&&$1!="switch-list"&&$1!="up"&&$1!="down"' | wc -l)" = 0
+    test "$(fake_calls | awk '$1!="status"&&$1!="get"&&$1!="serve-status"&&$1!="switch-list"&&$1!="watch"&&$1!="up"&&$1!="down"' | wc -l)" = 0
 sleep 2
 
 # --- Actions ----------------------------------------------------------------------------------
@@ -1135,7 +1146,7 @@ for index in 0 1 2 3; do
     check "and closes the menu" test "$(shell_eval "$HL_EXT._indicator.menu.isOpen")" = false
 done
 check "copying ran no command besides the reads" \
-    test "$(fake_calls | awk '$1!="status"&&$1!="get"&&$1!="serve-status"&&$1!="switch-list"' | wc -l)" = 0
+    test "$(fake_calls | awk '$1!="status"&&$1!="get"&&$1!="serve-status"&&$1!="switch-list"&&$1!="watch"' | wc -l)" = 0
 
 begin "Shared: a real click on each stop button runs its command once and keeps the menu open"
 fake_serve "$STOP_CONFIG"
@@ -1546,7 +1557,7 @@ sleep 6
 check "three requests during a slow refresh run one more" test "$(fake_count status)" = 3
 fake_unset status.sleep
 
-begin "A new refresh interval applies from the next scheduled refresh" 60
+WATCH=down begin "A new refresh interval applies from the next scheduled refresh" 60
 before=$(fake_count status)
 set_interval 5
 sleep 7
@@ -1798,8 +1809,84 @@ shell_eval "Main.extensionManager.disableExtension('$HL_UUID'); 'ok'" >/dev/null
 sleep 1
 check "the tray is empty once disabled" test "$(shell_eval "Main.messageTray.getSources().length")" = 0
 
+# --- Refreshing on Tailscale's notifications --------------------------------------------------
+begin "With the watcher up, nothing changing runs no refresh for a whole default interval" 10
+wait_for "$HL_EXT._watcher.watching"
+check "one watcher runs" test "$(watch_pids)" = 1
+check "it asks for the initial state and peer patches" \
+    test "$(fake_calls | awk '$1 == "watch"' | sed 's/^watch //')" = "debug watch-ipn --initial --peer-patches"
+# The enable's own refresh may have ended before the watcher connected: the next one sets the
+# fallback timer.
+refresh_now
+sleep 0.5
+check "the fallback poll is a minute at a 10-second interval" \
+    test "$(shell_eval "$HL_EXT._engine._deps.intervalSeconds()")" = 60
+before=$(fake_count status)
+fake_notify '{"Version": "fake", "ErrMessage": null, "State": null, "Prefs": null,
+    "PeerChangedPatch": [{"NodeID": 2, "Endpoints": ["192.0.2.1:41641"], "DERPRegion": 3}]}'
+sleep 12
+check "no status call in 12 seconds, a notification that changes nothing shown included" \
+    test "$(fake_count status)" = "$before"
+
+begin "A notification refreshes once and updates the open menu"
+wait_for "$HL_EXT._watcher.watching"
+menu_open
+sleep 0.6
+before=$(fake_count status)
+fake_state stopped
+fake_notify '{"Version": "fake", "Prefs": {"WantRunning": false}}'
+fake_notify '{"Version": "fake", "State": 4}'
+fake_notify '{"Version": "fake", "PeerChangedPatch": [{"NodeID": 2, "Online": false}]}'
+wait_model "m.state.id === 'disconnected'" 5
+sleep 2
+check "a burst of three notifications ran one refresh" test "$(fake_count status)" = $((before + 1))
+check "the open menu shows the new state" test "$(pending_label)" = Disconnected
+menu_shot "$SHOTS/menu-watch-notified.png"
+menu_close
+
+WATCH=down begin "A watcher that fails leaves the refresh interval in force, and is retried slowly" 5
+before=$(fake_count status)
+sleep 11
+check "not watching" test "$(watching)" = false
+check "the 5-second interval polls" test "$(($(fake_count status) - before))" -ge 2
+check "the watcher was tried twice or three times in 11 s (5 s, then 10 s apart)" \
+    test "$(fake_count watch)" -ge 2 -a "$(fake_count watch)" -le 3
+check "no watcher left running" test "$(watch_pids)" = 0
+
+begin "A watcher that dies brings the interval back, then comes back" 5
+wait_for "$HL_EXT._watcher.watching"
+refresh_now
+sleep 0.5
+before=$(fake_count status)
+fake_set watch.fail 1
+wait_for "!$HL_EXT._watcher.watching" 5
+sleep 0.5
+check "its end ran one refresh" test "$(fake_count status)" = $((before + 1))
+sleep 5.5
+check "then the 5-second interval polls" test "$(fake_count status)" = $((before + 2))
+fake_unset watch.fail
+wait_for "$HL_EXT._watcher.watching" 25
+check "it comes back, once" test "$(watch_pids)" = 1
+refresh_now
+sleep 0.5
+before=$(fake_count status)
+sleep 7
+check "and the fallback poll is back" test "$(fake_count status)" = "$before"
+
+begin "Disabling kills the watcher; enabling starts one"
+wait_for "$HL_EXT._watcher.watching"
+check "one watcher runs" test "$(watch_pids)" = 1
+shell_eval "Main.extensionManager.disableExtension('$HL_UUID'); 'ok'" >/dev/null
+sleep 1
+check "disabling killed it" test "$(watch_pids)" = 0
+check "and no tailscale child is left" test "$(pgrep -f "$WORK/bin/tailscale" | wc -l)" = 0
+shell_eval "Main.extensionManager.enableExtension('$HL_UUID'); 'ok'" >/dev/null
+wait_for "Main.extensionManager.lookup('$HL_UUID')?.state === 1"
+wait_for "$HL_EXT._watcher.watching"
+check "enabling started exactly one" test "$(watch_pids)" = 1
+
 # --- Lifecycle --------------------------------------------------------------------------------
-begin "Disabling kills a sleeping command and leaves no timer"
+WATCH=down begin "Disabling kills a sleeping command and leaves no timer"
 fake_set status.sleep 60
 ext_reload
 sleep 0.5
@@ -1835,7 +1922,7 @@ check "the new instance kept its own answer" test "$(model state.id)" = disconne
 check "nothing touched it" test "$(model updatedAt)" = "$updated"
 
 # --- Preferences ------------------------------------------------------------------------------
-NOTIFICATIONS=true begin "Preferences chosen in the preferences window survive a restart"
+WATCH=down NOTIFICATIONS=true begin "Preferences chosen in the preferences window survive a restart"
 PREFS="global.display.list_all_windows().find(w => w.get_wm_class() === 'org.gnome.Shell.Extensions')"
 menu_open
 pointer_click "$HL_EXT._preferencesItem"

@@ -23,6 +23,7 @@ import {LAN_ACCESS, setArguments, settingRows, SETTINGS, switchRow} from './sett
 import {headerModel, identityLine, panelIconModel, sectionsOf, separatorsOf} from './status.js';
 import {relativeTime} from './time.js';
 import {buildWarnings} from './warnings.js';
+import {pollSeconds, Watcher} from './watch.js';
 
 // Text and badge colours, readable on the dark and on the light Shell theme.
 const PALETTES = {
@@ -265,16 +266,28 @@ export default class TailtrayExtension extends Extension {
             icon: Gio.FileIcon.new(Gio.File.new_for_path(`${this.path}/tailtray-symbolic.svg`)),
             openMenu: () => this._indicator?.menu.open(),
         });
+        const setTimer = (milliseconds, callback) => GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, milliseconds, () => {
+                callback();
+                return GLib.SOURCE_REMOVE;
+            });
+        const clearTimer = id => GLib.Source.remove(id);
+        // Tailscale's change notifications refresh the menu; the timer is only a fallback while
+        // they come in.
+        this._watcher = new Watcher({
+            stream: (args, onText) => this._runner.stream(args, onText),
+            setTimer,
+            clearTimer,
+            now: () => Date.now(),
+            onRefresh: () => this._engine?.requestRefresh(),
+        });
         this._engine = new Engine({
             run: (args, timeoutSeconds) => this._runner.run(args, timeoutSeconds),
-            setTimer: (milliseconds, callback) => GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT, milliseconds, () => {
-                    callback();
-                    return GLib.SOURCE_REMOVE;
-                }),
-            clearTimer: id => GLib.Source.remove(id),
+            setTimer,
+            clearTimer,
             now: () => Date.now(),
-            intervalSeconds: () => this._settings.get_uint('refresh-interval'),
+            intervalSeconds: () => pollSeconds(
+                this._settings.get_uint('refresh-interval'), this._watcher.watching),
             userName: GLib.get_user_name(),
             onChange: model => this._render(model),
             onGoodRefresh: refresh => {
@@ -295,6 +308,7 @@ export default class TailtrayExtension extends Extension {
         });
         this._render(this._engine.model);
         this._engine.start();
+        this._watcher.start();
     }
 
     disable() {
@@ -303,6 +317,8 @@ export default class TailtrayExtension extends Extension {
         if (this._schemeId)
             St.Settings.get().disconnect(this._schemeId);
         this._schemeId = 0;
+        this._watcher?.destroy();
+        this._watcher = null;
         this._engine?.destroy();
         // Closing the menu while it is destroyed must not render: the menu handler returns
         // without an engine.

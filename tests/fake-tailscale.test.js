@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
-import {copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {spawn, spawnSync} from 'node:child_process';
+import {appendFileSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -140,5 +140,37 @@ test('any other serve command is unknown', () => {
     const t = setup(config());
     assert.equal(t.run('serve', 'reset').status, 2);
     assert.equal(t.run('serve', '--bg', '3000').status, 2);
+    rmSync(t.dir, {recursive: true});
+});
+
+test('debug watch-ipn prints the initial state, then what is appended to watch.events, until watch.fail', async () => {
+    const t = setup();
+    t.write('watch.events', '{"Old": 1}\n');
+    const child = spawn('python3', [fake, 'debug', 'watch-ipn', '--initial', '--peer-patches'], {
+        env: {...process.env, TAILTRAY_FAKE_DIR: t.dir},
+    });
+    let out = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+        out += chunk;
+    });
+    const until = text => new Promise(resolve => {
+        const check = () => (out.includes(text) ? resolve() : child.stdout.once('data', check));
+        check();
+    });
+    await until('}\n');
+    const initial = JSON.parse(out);
+    assert.equal(initial.State, 6, 'Running');
+    assert.match(out, /^\t"State": 6,$/m, 'indented with tabs as the real CLI does');
+    appendFileSync(join(t.dir, 'watch.events'), '{"Prefs": {}}\n');
+    await until('{"Prefs": {}}');
+    assert.ok(!out.includes('Old'), 'what was there before it started is not printed');
+    const exited = new Promise(resolve => child.on('exit', resolve));
+    t.write('watch.fail', '1\n');
+    assert.equal(await exited, 1);
+    assert.deepEqual(t.calls().map(call => call.key), ['watch']);
+    const failing = t.run('debug', 'watch-ipn', '--initial');
+    assert.equal(failing.status, 1);
+    assert.equal(failing.stdout, '', 'a failing watcher never connects');
     rmSync(t.dir, {recursive: true});
 });

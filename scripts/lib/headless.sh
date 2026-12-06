@@ -81,6 +81,13 @@ fake_unset() {
     rm -f "$TAILTRAY_FAKE_DIR/$1"
 }
 
+# fake_notify JSON: the fake's `debug watch-ipn` prints this notification, indented with tabs as
+# the real CLI prints it.
+fake_notify() {
+    python3 -c 'import json, sys; print(json.dumps(json.loads(sys.argv[1]), indent="\t"))' "$1" \
+        >>"$TAILTRAY_FAKE_DIR/watch.events"
+}
+
 # The commands the fake received, one line per call: "<key> <args>".
 fake_calls() {
     python3 -c '

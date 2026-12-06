@@ -13,13 +13,18 @@ Replies come from files in that directory:
                                        ping.err is what it prints on stderr
   ping.<address>.out, .exit, .err, .sleep   the same for one address, the last argument, taking
                                        the place of the files above
+  watch.events                         what `debug watch-ipn` streams: the watcher prints whatever
+                                       is appended to this file after it started, as it comes (see
+                                       fake_notify in scripts/lib/headless.sh); with `--initial`
+                                       it first prints one notification of the backend state
 Every call is appended to calls.log as one JSON line {t, key, args}, before it sleeps.
 Per command, KEY being status, get, switch-list, serve-status, serve-off, up, down, set, switch,
-or ping:
+ping, or watch (`debug watch-ipn`):
   KEY.sleep   seconds to sleep before answering (a killed command never takes effect); for ping,
               ping.<address>.sleep first
   KEY.fail    exit code to fail with after the sleep; KEY.stderr is what it prints (default
-              "fake failure")
+              "fake failure"); a watcher that runs ends with it as soon as the file appears, as one
+              does when tailscaled stops
   KEY.stdout  printed instead of the usual reply, for garbage output
   KEY.noeffect  succeed without changing the files below
 Effects: `up` sets BackendState to Running and `down` to Stopped in status.json, `set` updates
@@ -82,6 +87,8 @@ def command_key(arguments):
         return 'serve-status'
     if arguments[:1] == ['serve'] and arguments[-1:] == ['off']:
         return 'serve-off'
+    if arguments[:2] == ['debug', 'watch-ipn']:
+        return 'watch'
     if arguments[:1] in (['up'], ['down'], ['set'], ['ping']):
         return arguments[0]
     return 'unknown'
@@ -114,6 +121,46 @@ code = read(key + '.fail')
 if code:
     print((read(key + '.stderr') or 'fake failure').rstrip('\n'), file=sys.stderr)
     sys.exit(int(code))
+
+
+
+def watch():
+    """Streams watch.events until watch.fail appears or the parent goes away."""
+    events = path('watch.events')
+    offset = os.path.getsize(events) if os.path.exists(events) else 0
+    parent = os.getppid()
+    print('Connected.', file=sys.stderr)
+    out = sys.stdout.buffer
+    if '--initial' in args:
+        state = json.loads(snapshot['status.json'] or '{}').get('BackendState', 'NoState')
+        numbers = ['NoState', 'InUseOtherUser', 'NeedsLogin', 'NeedsMachineAuth', 'Stopped',
+                   'Starting', 'Running']
+        initial = {'Version': 'fake', 'SessionID': 'fake', 'ErrMessage': None,
+                   'State': numbers.index(state) if state in numbers else 0, 'Prefs': {}}
+        out.write((json.dumps(initial, indent='\t') + '\n').encode())
+    while True:
+        out.flush()
+        time.sleep(0.1)
+        failed = read('watch.fail')
+        if failed:
+            sys.exit(int(failed))
+        if os.getppid() != parent:
+            sys.exit(0)
+        size = os.path.getsize(events) if os.path.exists(events) else 0
+        if size < offset:
+            offset = 0
+        if size > offset:
+            with open(events, 'rb') as handle:
+                handle.seek(offset)
+                out.write(handle.read(size - offset))
+            offset = size
+
+
+if key == 'watch':
+    try:
+        watch()
+    except BrokenPipeError:
+        sys.exit(0)
 
 override = read(key + '.stdout')
 if override is not None:
