@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/cr0cK/tailtray/compare/v0.2.0...v0.3.0) (2026-12-07)
+
+
+### Added
+
+* support GNOME Shell 51 ([#28](https://github.com/cr0cK/tailtray/issues/28)) ([90e7626](https://github.com/cr0cK/tailtray/commit/90e762698692ec30ae88ec36d1a68fa396556d0e))
+
+
+### Performance
+
+* refresh on Tailscale's change notifications instead of polling every 10 s ([#26](https://github.com/cr0cK/tailtray/issues/26)) ([00fe592](https://github.com/cr0cK/tailtray/commit/00fe59216717f5cafc9d3c29685e83674ac1c42d))
+
 ## [0.2.0](https://github.com/cr0cK/tailtray/compare/v0.1.1...v0.2.0) (2026-11-07)
 
 
