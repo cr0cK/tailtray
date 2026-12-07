@@ -1560,11 +1560,13 @@ sleep 2
 
 # --- Reading the state ------------------------------------------------------------------------
 begin "Refresh rules"
+# Counted from here: begin waited for the reload's refresh and the watcher's first one to end.
+before=$(fake_count status)
 fake_set status.sleep 2
 shell_eval "(() => { const e = $HL_EXT._engine; e.requestRefresh(); e.requestRefresh(); e.requestRefresh(); return 'ok'; })()" >/dev/null
 sleep 6
-# The reload's own refresh (it finished before the sleep was set) and then one queued one.
-check "three requests during a slow refresh run one more" test "$(fake_count status)" = 3
+# The first request runs a slow refresh, and the two made during it run one queued one.
+check "three requests during a slow refresh run one more" test "$(fake_count status)" = $((before + 2))
 fake_unset status.sleep
 
 WATCH=down begin "A new refresh interval applies from the next scheduled refresh" 60
