@@ -6,6 +6,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -24,6 +25,15 @@ import {headerModel, identityLine, panelIconModel, sectionsOf, separatorsOf} fro
 import {relativeTime} from './time.js';
 import {buildWarnings} from './warnings.js';
 import {pollSeconds, Watcher} from './watch.js';
+
+// GNOME Shell 51 takes the animation of a menu's close() as {animate}, where 49 and 50 take a
+// boolean: each reads the other's argument as "animate".
+const CLOSE_AT_ONCE = parseInt(Config.PACKAGE_VERSION) >= 51 ? {animate: false} : false;
+
+/** Closes a menu without its animation, so it is hidden as soon as this returns. */
+function closeAtOnce(menu) {
+    menu.close(CLOSE_AT_ONCE);
+}
 
 // Text and badge colours, readable on the dark and on the light Shell theme.
 const PALETTES = {
@@ -331,6 +341,9 @@ export default class TailtrayExtension extends Extension {
         // The list is in the menu's actors but not among its items: destroy it by hand.
         this._devicesList?.destroy();
         this._sharesList?.destroy();
+        // A menu destroyed while open closes with its animation, which GNOME Shell 51 then runs on
+        // the destroyed menu: close it at once first.
+        this._indicator?.menu.close(CLOSE_AT_ONCE);
         this._indicator?.destroy();
 
         this._pinger = null;
@@ -587,7 +600,7 @@ export default class TailtrayExtension extends Extension {
         addTile(row, 'teal', {icon: 'send-to-symbolic'});
 
         const text = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             style_class: 'tailtray-share-text',
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -1016,7 +1029,7 @@ export default class TailtrayExtension extends Extension {
         this._accountMenu.visible = shown;
         // The expanded rows are not part of the heading: they go away with the section.
         if (!shown)
-            this._accountMenu.menu.close(false);
+            closeAtOnce(this._accountMenu.menu);
         this._accountTailnet.text = currentTailnet(model.status, model.accounts.profiles);
         const menu = this._accountMenu.menu;
         const rows = accountRows(model.accounts, model.pending);
@@ -1055,7 +1068,7 @@ export default class TailtrayExtension extends Extension {
     _profileItem(row) {
         const item = new KeepOpenMenuItem();
         const text = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -1078,12 +1091,12 @@ export default class TailtrayExtension extends Extension {
         const menu = this._exitMenu.menu;
         this._exitMenu.visible = shown;
         if (!shown)
-            menu.close(false);
+            closeAtOnce(menu);
         const rows = exitNodeRows(model.status, model.pending);
         this._exitSummary.text = rows.summary;
         this._exitMenu.setSensitive(rows.available);
         if (!rows.available)
-            menu.close(false);
+            closeAtOnce(menu);
         this._updateExitItem(this._exitNone, null, rows.none);
 
         // Rows are kept by peer ID: a refresh updates them in place, so an open submenu, and the
@@ -1143,7 +1156,7 @@ export default class TailtrayExtension extends Extension {
     _renderSettings(model, shown) {
         this._settingsMenu.visible = shown;
         if (!shown)
-            this._settingsMenu.menu.close(false);
+            closeAtOnce(this._settingsMenu.menu);
         // Updating a switch from a refresh must not look like the user's toggle.
         this._rendering = true;
         for (const row of settingRows(model.prefs, model.pending)) {

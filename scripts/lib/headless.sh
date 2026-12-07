@@ -170,7 +170,7 @@ headless_boot() {
     # Eval and Screenshot refuse callers outside unsafe mode; this throwaway extension enables it.
     cat >"$extensions/unsafe@tailtray/metadata.json" <<'JSON'
 {"uuid": "unsafe@tailtray", "name": "Unsafe mode", "description": "Headless runs only",
- "shell-version": ["49", "50"]}
+ "shell-version": ["49", "50", "51"]}
 JSON
     cat >"$extensions/unsafe@tailtray/extension.js" <<'JS'
 export default class {
@@ -203,7 +203,7 @@ shell_start() {
 # edge of the screen. Doing it before any menu opens matters, since a device that appears while
 # a menu is open closes it.
 pointer_create() {
-    shell_eval "globalThis.__pointer = Clutter.get_default_backend().get_default_seat()
+    shell_eval "globalThis.__pointer = global.stage.context.get_backend().get_default_seat()
         .create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE); 'ok'" >/dev/null
     local _
     for _ in 1 2; do
