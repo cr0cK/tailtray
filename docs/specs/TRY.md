@@ -40,10 +40,22 @@ the rules win.
   requests while one is queued are dropped.
 - A refresh runs:
   - when the extension is enabled;
-  - every refresh interval (see Preferences), counted from the end of the previous refresh;
+  - when Tailscale reports a change that the menu can show: Tailtray keeps one
+    `tailscale debug watch-ipn --initial --peer-patches` running, and a notification of the backend
+    state, the preferences, a login, this device, the peer set, a peer going online or offline, or
+    the health warnings asks for a refresh 0.5 seconds later, at most once every 10 seconds;
+  - on a timer, counted from the end of the previous refresh: every refresh interval (see
+    Preferences) while the watcher does not work, and while it does, six times the interval but
+    at least a minute;
   - when the menu opens;
   - right after every action Tailtray runs, whether it succeeded or failed;
   - when **Refresh now** is activated.
+- The watcher is optional: when it fails before its first notification (a CLI without it, a
+  stopped daemon), it is started again 5 seconds later, then twice as late each time up to 5
+  minutes (from 5 seconds again after one that ran a minute), and never asks for a refresh. Its
+  first notification asks for a refresh like the others, since the state may have changed before
+  it connected. When it ends after its first notification, it asks for one refresh, which brings
+  the refresh interval back, and is started again the same way.
 - A refresh succeeds when `tailscale status --json` succeeds. When only `tailscale get --json`
   fails, the refresh still succeeds: the switches that need its values are insensitive (see
   Settings and Exit node), and nothing else changes.
@@ -319,7 +331,8 @@ groups that show, as in the mockup, so two separators never touch.
 ## Commands and time limits
 
 - Every `tailscale` command Tailtray starts is killed when its time limit passes: 10 seconds for
-  `tailscale ping`, 30 seconds for every other command, reads included.
+  `tailscale ping`, 30 seconds for every other command, reads included. The watcher has no time
+  limit: it runs until it ends or the extension is disabled.
 - A killed read is a failed read; a killed action fails with `The command timed out.`
 
 ## Errors
@@ -384,8 +397,9 @@ The error text depends on the failure, checked in this order:
 ## Lifecycle
 
 - Enabling the extension adds the icon and starts the first refresh.
-- Disabling it cancels the timer, kills every running `tailscale` process it started, destroys
-  the menu and the notification source, and leaves no signal connected.
+- Disabling it cancels the timers, kills every running `tailscale` process it started, the
+  watcher included, destroys the menu and the notification source, and leaves no signal
+  connected.
 - A command that ends after the extension was disabled changes nothing, even if the extension
   was enabled again in the meantime.
 - Locking the screen disables extensions the session mode does not allow; Tailtray does not run

@@ -49,7 +49,8 @@ calls the `tailscale` command line, stores no credential, and never elevates pri
   device answers directly, through a relay, or not at all.
 - Notifications when the connection is lost, a login is required, the exit node in use goes
   offline, or this device's key is about to expire.
-- A preferences window with the refresh interval and a switch for the notifications.
+- A preferences window with the refresh interval and a switch for the notifications. The menu
+  follows Tailscale's change notifications; the interval paces a slower fallback while they work.
 
 ## Requirements
 
