@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI agents working on Tailtray, a GNOME Shell 49 and 50 extension that shows and controls
+Guidance for AI agents working on Tailtray, a GNOME Shell 49, 50 and 51 extension that shows and controls
 the local Tailscale node through the `tailscale` CLI. Read CONTRIBUTING.md for the human
 workflow and `docs/specs/TRY.md` for the product contract; this file holds what the code does not
 tell you.
@@ -74,7 +74,9 @@ every user-visible behavior you add, and look at the screenshots. The recipe, if
 - Eval has `Main`, `Gio`, `GLib`, and `global`, but not `St` or `Clutter`: use `imports.gi.St`.
 - Reach the extension from Eval with
   `Main.extensionManager.lookup('tailtray@cr0ck.github.io').stateObj`.
-- Drive input with a Clutter virtual device, created before any menu opens (a device that appears
+- Drive input with a Clutter virtual device from
+  `global.stage.context.get_backend().get_default_seat()` (GNOME Shell 51 has no
+  `Clutter.get_default_backend()`), created before any menu opens (a device that appears
   while a menu is open closes it):
   - the first motion of a new device lands at an edge of the screen: move it once and discard that;
   - send pointer motion in its own step before clicking, or the click lands on the old position;
@@ -105,6 +107,11 @@ devkit shows its own monitor, and the panel would land on an invisible one.
 - The menu closes on the `activate` signal of any item. A row that must leave it open (Refresh now)
   overrides `activate()` and never emits the signal.
 - A subclass of a Shell item needs `GObject.registerClass`.
+- `St.BoxLayout` has no `vertical` property in GNOME Shell 51: constructing one with it throws.
+  Use `orientation: Clutter.Orientation.VERTICAL`, which 49 and 50 have too.
+- A menu's `close()` takes a boolean in GNOME Shell 49 and 50 but `{animate}` in 51, and each
+  reads the other's argument as "animate": go through `closeAtOnce()`. A menu destroyed while
+  open runs its close animation on the destroyed menu in 51: `disable()` closes it at once first.
 - A missing executable is `GLib.SpawnError.NOENT`, not a `Gio.IOErrorEnum`.
 - Menus follow the colour scheme (light by default in GNOME 49), so text colours come from
   `PALETTES` by `St.Settings.get().color_scheme`; a fixed pale yellow is unreadable on white.

@@ -54,7 +54,7 @@ calls the `tailscale` command line, stores no credential, and never elevates pri
 
 ## Requirements
 
-- GNOME Shell 49 or 50 on Linux.
+- GNOME Shell 49, 50 or 51 on Linux.
 - `tailscale` and `tailscaled`, version 1.104 or later.
 - To connect and disconnect, and to stop a share, from the menu, your user must be the Tailscale
   operator. Run once:
