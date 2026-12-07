@@ -14,8 +14,9 @@ export const WATCH_ARGS = ['debug', 'watch-ipn', '--initial', '--peer-patches'];
 
 // A burst of notifications gives one refresh: the first waits this long for the others...
 export const DEBOUNCE_MS = 500;
-// ...and a flood never refreshes more than once in this time.
-export const MIN_GAP_MS = 2000;
+// ...and a flood never refreshes more than once in this time, so the watcher never runs the
+// commands more often than polling at the default 10-second interval did.
+export const MIN_GAP_MS = 10000;
 // A watcher that fails is started again after 5 s, then twice as late each time up to 5 minutes;
 // one that ran this long is started again after 5 s.
 export const RETRY_FIRST_MS = 5000;
@@ -104,7 +105,7 @@ export class NotificationReader {
  * Keeps one watcher running for the life of an enable, and turns its notifications into
  * refresh requests. Like the engine it owns no GNOME API: deps are stream(args, onText) ->
  * {result: Promise, kill()}, setTimer(milliseconds, callback) -> handle, clearTimer(handle),
- * now() -> milliseconds, and onRefresh(), which asks the engine for a refresh.
+ * now() -> milliseconds of a monotonic clock, and onRefresh(), which asks the engine for a refresh.
  *
  * `watching` is true from the watcher's first notification until it ends. A watcher that ends
  * after it was watching asks for a refresh, which also brings the refresh interval back; one
@@ -154,11 +155,10 @@ export class Watcher {
         if (this._destroyed || this._run !== run)
             return;
         for (const refresh of run.reader.feed(text)) {
-            // The first notification is the one --initial sends on connecting: the refresh of the
-            // enable, or the polls while the watcher was down, already read that state.
-            if (!this._watching)
-                this._watching = true;
-            else if (refresh)
+            // The first notification is the one --initial sends on connecting. It refreshes too:
+            // the state may have changed between the last read and the subscription.
+            this._watching = true;
+            if (refresh)
                 this._schedule();
         }
     }

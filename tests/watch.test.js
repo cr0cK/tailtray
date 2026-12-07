@@ -131,13 +131,25 @@ function setup() {
     return {watcher, env, timers, runs, advance, current, end, tick};
 }
 
-test('the first notification only marks the watcher as watching', () => {
-    const {watcher, env, timers, runs, current} = setup();
+test('the first notification marks the watcher as watching and refreshes after the debounce', () => {
+    const {watcher, env, runs, advance, current} = setup();
     watcher.start();
     assert.equal(runs.length, 1);
     assert.deepEqual(runs[0].args, WATCH_ARGS);
     assert.equal(watcher.watching, false);
     current().onText(INITIAL);
+    assert.equal(watcher.watching, true);
+    // The state may have changed between the enable's refresh and the subscription.
+    advance(DEBOUNCE_MS - 1);
+    assert.equal(env.refreshes, 0);
+    advance(1);
+    assert.equal(env.refreshes, 1);
+});
+
+test('a first notification that changes nothing shown marks the watcher as watching only', () => {
+    const {watcher, env, timers, current} = setup();
+    watcher.start();
+    current().onText(printed({Version: '1.0', Engine: {RBytes: 1}}));
     assert.equal(watcher.watching, true);
     assert.equal(timers.length, 0);
     assert.equal(env.refreshes, 0);
@@ -158,26 +170,41 @@ test('a burst of notifications gives one refresh after the debounce', () => {
 });
 
 test('a notification that changes nothing shown asks for nothing', () => {
-    const {watcher, env, timers, current} = setup();
-    watcher.start();
-    current().onText(INITIAL + ENDPOINTS + ENDPOINTS);
-    assert.equal(timers.length, 0);
-    assert.equal(env.refreshes, 0);
-});
-
-test('a flood refreshes at most once per gap', () => {
-    const {watcher, env, advance, current} = setup();
+    const {watcher, env, timers, advance, current} = setup();
     watcher.start();
     current().onText(INITIAL);
-    for (let ms = 0; ms < 10_000; ms += 100) {
+    advance(DEBOUNCE_MS);
+    assert.equal(env.refreshes, 1);
+    current().onText(ENDPOINTS + ENDPOINTS);
+    assert.equal(timers.length, 0);
+    assert.equal(env.refreshes, 1);
+});
+
+test('a flood refreshes at most once every 10 seconds, the old default polling', () => {
+    const {watcher, env, advance, current} = setup();
+    assert.equal(MIN_GAP_MS, 10_000);
+    watcher.start();
+    current().onText(INITIAL);
+    for (let ms = 0; ms < 30_000; ms += 100) {
         current().onText(ONLINE);
         advance(100);
     }
-    // Refreshes at 0.5 s, then every MIN_GAP_MS: 0.5, 2.5, 4.5, 6.5, 8.5.
-    assert.equal(env.refreshes, Math.ceil((10_000 - DEBOUNCE_MS) / MIN_GAP_MS));
+    // The first after the debounce, then one per gap: at 0.5, 10.5 and 20.5 s.
+    assert.equal(env.refreshes, 3);
     current().onText(ONLINE);
     advance(MIN_GAP_MS);
-    assert.equal(env.refreshes, Math.ceil((10_000 - DEBOUNCE_MS) / MIN_GAP_MS) + 1);
+    assert.equal(env.refreshes, 4);
+});
+
+test('a change after a quiet gap refreshes after the debounce only', () => {
+    const {watcher, env, advance, current} = setup();
+    watcher.start();
+    current().onText(INITIAL);
+    advance(DEBOUNCE_MS);
+    advance(MIN_GAP_MS);
+    current().onText(PREFS);
+    advance(DEBOUNCE_MS);
+    assert.equal(env.refreshes, 2);
 });
 
 test('a watcher that never connected asks for nothing, and retries with a growing delay', async () => {
@@ -213,6 +240,8 @@ test('a watcher that ends while watching asks for a refresh and is started again
     current().onText(INITIAL);
     assert.equal(watcher.watching, true);
     assert.equal(env.refreshes, 1);
+    advance(DEBOUNCE_MS);
+    assert.equal(env.refreshes, 2, 'the new watcher refreshes on connecting');
 });
 
 test('the retry delay starts over after a watcher that ran long', async () => {

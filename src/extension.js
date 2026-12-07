@@ -278,7 +278,8 @@ export default class TailtrayExtension extends Extension {
             stream: (args, onText) => this._runner.stream(args, onText),
             setTimer,
             clearTimer,
-            now: () => Date.now(),
+            // It throttles with this clock, which a change of the system time must not move.
+            now: () => GLib.get_monotonic_time() / 1000,
             onRefresh: () => this._engine?.requestRefresh(),
         });
         this._engine = new Engine({

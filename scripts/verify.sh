@@ -30,6 +30,14 @@ begin() {
         GLib.unsetenv('TAILTRAY_TIMEOUT_SECONDS'); 'ok'" >/dev/null
     ext_reload
     wait_model "m.loaded"
+    watch_settled
+}
+
+# The watcher's first notification refreshes 0.5 s after it connects. Waits until the watcher has
+# connected or failed and that refresh has ended, so what follows starts from a quiet engine.
+watch_settled() {
+    wait_for "(w => (w._run === null || w.watching) && w._refreshTimer === null)($HL_EXT._watcher)
+        && !$HL_EXT._engine._refreshing && !$HL_EXT._engine._queued"
 }
 
 set_interval() {
@@ -261,6 +269,7 @@ wait_model "m.state.id === 'disconnected'"
 shell_eval "GLib.setenv('TAILTRAY_TIMEOUT_SECONDS', '2', true); 'ok'" >/dev/null
 ext_reload
 wait_model "m.loaded"
+watch_settled
 fake_set up.sleep 60
 menu_open
 shell_eval "$HL_EXT._header.activate(null)" >/dev/null
@@ -1289,6 +1298,7 @@ fake_unset serve-status.fail
 shell_eval "GLib.setenv('TAILTRAY_TIMEOUT_SECONDS', '2', true); 'ok'" >/dev/null
 ext_reload
 wait_model "m.loaded"
+watch_settled
 fake_set serve-status.sleep 60
 refresh_now
 wait_model "m.shares !== null && !m.shares.ok" 15
@@ -1594,7 +1604,7 @@ fake_unset status.sleep
 wait_model "m.pending === null" 10
 check "the follow-up shows the new state" test "$(model state.id)" = disconnected
 
-begin "A sleeping read is killed at its time limit"
+WATCH=down begin "A sleeping read is killed at its time limit"
 shell_eval "GLib.setenv('TAILTRAY_TIMEOUT_SECONDS', '2', true); 'ok'" >/dev/null
 fake_set status.sleep 60
 ext_reload
@@ -1837,7 +1847,8 @@ fake_state stopped
 fake_notify '{"Version": "fake", "Prefs": {"WantRunning": false}}'
 fake_notify '{"Version": "fake", "State": 4}'
 fake_notify '{"Version": "fake", "PeerChangedPatch": [{"NodeID": 2, "Online": false}]}'
-wait_model "m.state.id === 'disconnected'" 5
+# The watcher refreshed on connecting: this one waits until 10 seconds after that.
+wait_model "m.state.id === 'disconnected'" 15
 sleep 2
 check "a burst of three notifications ran one refresh" test "$(fake_count status)" = $((before + 1))
 check "the open menu shows the new state" test "$(pending_label)" = Disconnected
@@ -1866,6 +1877,7 @@ sleep 5.5
 check "then the 5-second interval polls" test "$(fake_count status)" = $((before + 2))
 fake_unset watch.fail
 wait_for "$HL_EXT._watcher.watching" 25
+watch_settled
 check "it comes back, once" test "$(watch_pids)" = 1
 refresh_now
 sleep 0.5
@@ -1907,7 +1919,7 @@ sleep 12
 check "re-enabling counts one timer's refreshes" test "$(($(fake_count status) - before))" -ge 3
 check "re-enabling counts one timer's refreshes (no more)" test "$(($(fake_count status) - before))" -le 3
 
-begin "A reply delayed past a disable and re-enable changes nothing"
+WATCH=down begin "A reply delayed past a disable and re-enable changes nothing"
 fake_set status.sleep 3
 ext_reload
 shell_eval "Main.extensionManager.disableExtension('$HL_UUID'); 'ok'" >/dev/null
